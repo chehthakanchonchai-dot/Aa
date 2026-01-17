@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>A</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Kanit:wght@300;400&display=swap');
+        body {
+            font-family: 'Kanit', sans-serif;
+            background-color: #000000;
+            margin: 0;
+            overflow: hidden;
+            touch-action: none;
+        }
+        #imageContainer {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        #fullScreenImage {
+            max-width: none;
+            max-height: none;
+            will-change: transform;
+        }
+        .controls-overlay {
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(8px);
+            transition: opacity 0.3s ease, transform 0.3s ease;
+            z-index: 100;
+        }
+        /* UI เมื่อล็อคแล้ว */
+        .locked .controls-overlay {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(20px);
+        }
+        .locked #fullScreenImage {
+            cursor: default;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center">
+
+    <!-- ส่วนอัพโหลด -->
+    <div id="uploadContainer" class="w-full max-w-md bg-white p-8 rounded-3xl shadow-2xl text-center mx-4 z-10">
+        <h1 class="text-2xl font-semibold text-gray-800 mb-6">เลือกรูปภาพ</h1>
+        
+        <div class="relative border-2 border-dashed border-gray-300 rounded-2xl p-10 hover:border-blue-500 transition-all cursor-pointer group" 
+             onclick="document.getElementById('fileInput').click()">
+            <input type="file" id="fileInput" accept="image/*" class="hidden" onchange="handleImageUpload(event)">
+            
+            <div id="uploadPrompt" class="group-hover:scale-105 transition-transform">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto text-gray-400 mb-4 group-hover:text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+                <p class="text-gray-500 font-light">คลิกเพื่ออัพโหลดรูป</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ส่วนแสดงผลและปุ่มควบคุม -->
+    <div id="previewWrapper" class="hidden fixed inset-0 z-50 bg-black flex flex-col items-center justify-center">
+        
+        <div id="imageContainer">
+            <img id="fullScreenImage" src="" alt="Display">
+        </div>
+
+        <div id="controls" class="controls-overlay fixed bottom-8 px-6 py-4 rounded-2xl flex items-center gap-4 text-white">
+            <button onclick="resetZoom()" class="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-xl text-xs transition-colors">
+                รีเซ็ตขนาด
+            </button>
+            
+            <div class="h-8 w-px bg-gray-600 mx-1"></div>
+            
+            <button onclick="lockScreen()" class="bg-blue-600 hover:bg-blue-500 px-6 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                ล็อคการทำงาน
+            </button>
+        </div>
+
+        <div id="unlockHint" class="hidden fixed top-4 text-white/20 text-[10px] pointer-events-none uppercase tracking-widest">
+            STRICT LOCK ACTIVE - REFRESH TO UNLOCK
+        </div>
+    </div>
+
+    <script>
+        const img = document.getElementById('fullScreenImage');
+        const uploadContainer = document.getElementById('uploadContainer');
+        const previewWrapper = document.getElementById('previewWrapper');
+        const unlockHint = document.getElementById('unlockHint');
+
+        let scale = 1;
+        let lastScale = 1;
+        let startX = 0;
+        let startY = 0;
+        let posX = 0;
+        let posY = 0;
+        let initialDistance = 0;
+        let isLocked = false;
+
+        function handleImageUpload(event) {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    img.src = e.target.result;
+                    previewWrapper.classList.remove('hidden');
+                    uploadContainer.classList.add('hidden');
+                    img.onload = () => resetZoom();
+                    try {
+                        if (document.documentElement.requestFullscreen) {
+                            document.documentElement.requestFullscreen();
+                        }
+                    } catch (err) {}
+                }
+                reader.readAsDataURL(file);
+            }
+        }
+
+        // --- Touch Events ---
+
+        previewWrapper.addEventListener('touchstart', (e) => {
+            if (isLocked) return; // ถ้าล็อคอยู่ ไม่ต้องทำอะไร
+            if (e.touches.length === 2) {
+                initialDistance = Math.hypot(
+                    e.touches[0].pageX - e.touches[1].pageX,
+                    e.touches[0].pageY - e.touches[1].pageY
+                );
+            } else if (e.touches.length === 1) {
+                startX = e.touches[0].pageX - posX;
+                startY = e.touches[0].pageY - posY;
+            }
+        });
+
+        previewWrapper.addEventListener('touchmove', (e) => {
+            if (isLocked) return; // ถ้าล็อคอยู่ ปิดการเลื่อน/ซูม
+            e.preventDefault();
+
+            if (e.touches.length === 2) {
+                const currentDistance = Math.hypot(
+                    e.touches[0].pageX - e.touches[1].pageX,
+                    e.touches[0].pageY - e.touches[1].pageY
+                );
+                const delta = currentDistance / initialDistance;
+                scale = Math.min(Math.max(0.5, lastScale * delta), 15);
+                updateTransform();
+            } else if (e.touches.length === 1) {
+                posX = e.touches[0].pageX - startX;
+                posY = e.touches[0].pageY - startY;
+                updateTransform();
+            }
+        }, { passive: false });
+
+        previewWrapper.addEventListener('touchend', (e) => {
+            if (isLocked) return;
+            lastScale = scale;
+        });
+
+        function updateTransform() {
+            img.style.transform = `translate(${posX}px, ${posY}px) scale(${scale})`;
+        }
+
+        function resetZoom() {
+            if (isLocked) return;
+            scale = 1;
+            lastScale = 1;
+            posX = 0;
+            posY = 0;
+            
+            const windowRatio = window.innerWidth / window.innerHeight;
+            const imageRatio = img.naturalWidth / img.naturalHeight;
+            
+            if (imageRatio > windowRatio) {
+                img.style.width = '100vw';
+                img.style.height = 'auto';
+            } else {
+                img.style.width = 'auto';
+                img.style.height = '100vh';
+            }
+            updateTransform();
+        }
+
+        function lockScreen() {
+            isLocked = true;
+            previewWrapper.classList.add('locked');
+            unlockHint.classList.remove('hidden');
+            // ปิดการคลิกขวาเพิ่มเติม
+            document.addEventListener('contextmenu', e => e.preventDefault());
+        }
+
+        // Support mouse wheel zoom (ปิดถ้าล็อค)
+        previewWrapper.addEventListener('wheel', (e) => {
+            if (isLocked) return;
+            e.preventDefault();
+            const delta = e.deltaY > 0 ? 0.9 : 1.1;
+            scale = Math.min(Math.max(0.1, scale * delta), 15);
+            lastScale = scale;
+            updateTransform();
+        }, { passive: false });
+
+    </script>
+</body>
+</html>
